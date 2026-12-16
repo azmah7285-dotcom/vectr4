@@ -1,0 +1,6 @@
+{
+  "name": "VECTR — Low-Poly Arena FPS",
+  "description": "Fast-paced 3D browser arena shooter with slide-hop momentum, multi-weapon Gun Game, sniper scopes, and competitive bot arenas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

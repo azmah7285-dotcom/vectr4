@@ -1,0 +1,266 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // Default Deny Safety Net
+    // =========================================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Helper Functions
+    // =========================================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isValidBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidBoundedInt(val, minVal, maxVal) {
+      return val is int && val >= minVal && val <= maxVal;
+    }
+
+    function isValidUserProfileFields(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'callsign',
+          'coins',
+          'unlockedSkins',
+          'equippedSkins',
+          'customization',
+          'totalKills',
+          'totalDeaths',
+          'totalWins',
+          'totalMatches',
+          'bestStreak',
+          'role',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'callsign',
+          'coins',
+          'unlockedSkins',
+          'equippedSkins',
+          'customization',
+          'totalKills',
+          'totalDeaths',
+          'totalWins',
+          'totalMatches',
+          'bestStreak',
+          'role',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid == userId
+        && isValidBoundedString(data.displayName, 1, 24)
+        && isValidBoundedString(data.callsign, 1, 16)
+        && isValidBoundedInt(data.coins, 0, 10000000)
+        && data.unlockedSkins is list
+        && data.unlockedSkins.size() <= 80
+        && (data.unlockedSkins.size() == 0 || data.unlockedSkins[0] is string)
+        && data.equippedSkins is map
+        && data.equippedSkins.keys().size() <= 20
+        && data.customization is map
+        && data.customization.keys().size() <= 25
+        && isValidBoundedInt(data.totalKills, 0, 1000000)
+        && isValidBoundedInt(data.totalDeaths, 0, 1000000)
+        && isValidBoundedInt(data.totalWins, 0, 100000)
+        && isValidBoundedInt(data.totalMatches, 0, 200000)
+        && isValidBoundedInt(data.bestStreak, 0, 500)
+        && data.role == 'player'
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidMatchRecord(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'mode',
+          'mapId',
+          'isMultiplayer',
+          'won',
+          'kills',
+          'deaths',
+          'score',
+          'bestStreak',
+          'coinsEarned',
+          'playedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'mode',
+          'mapId',
+          'isMultiplayer',
+          'won',
+          'kills',
+          'deaths',
+          'score',
+          'bestStreak',
+          'coinsEarned',
+          'playedAt'
+        ])
+        && data.uid == userId
+        && data.mode in ['ffa', 'duel1v1', 'tdm2v2', 'tdm3v3', 'tdm', 'gungame', 'sniperonly', 'koth', 'killconfirmed', 'ctf']
+        && isValidBoundedString(data.mapId, 1, 32)
+        && data.isMultiplayer is bool
+        && data.won is bool
+        && isValidBoundedInt(data.kills, 0, 500)
+        && isValidBoundedInt(data.deaths, 0, 500)
+        && isValidBoundedInt(data.score, 0, 50000)
+        && isValidBoundedInt(data.bestStreak, 0, 200)
+        && isValidBoundedInt(data.coinsEarned, 0, 10000)
+        && data.playedAt == request.time;
+    }
+
+    function isValidLeaderboardEntry(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'callsign',
+          'emblemId',
+          'accentColor',
+          'isPublic',
+          'totalKills',
+          'totalDeaths',
+          'totalWins',
+          'totalMatches',
+          'bestStreak',
+          'rating',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'callsign',
+          'emblemId',
+          'accentColor',
+          'isPublic',
+          'totalKills',
+          'totalDeaths',
+          'totalWins',
+          'totalMatches',
+          'bestStreak',
+          'rating',
+          'updatedAt'
+        ])
+        && data.uid == userId
+        && isValidBoundedString(data.callsign, 1, 16)
+        && isValidBoundedString(data.emblemId, 1, 24)
+        && isValidBoundedString(data.accentColor, 4, 16)
+        && data.isPublic == true
+        && isValidBoundedInt(data.totalKills, 0, 1000000)
+        && isValidBoundedInt(data.totalDeaths, 0, 1000000)
+        && isValidBoundedInt(data.totalWins, 0, 100000)
+        && isValidBoundedInt(data.totalMatches, 0, 200000)
+        && isValidBoundedInt(data.bestStreak, 0, 500)
+        && isValidBoundedInt(data.rating, 0, 1000000)
+        && data.updatedAt == request.time;
+    }
+
+    // =========================================================================
+    // User Profiles & Match History (Supports Anonymous Firebase Auth)
+    // =========================================================================
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfileFields(request.resource.data, userId)
+        && request.resource.data.createdAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfileFields(request.resource.data, userId)
+        && resource.data.uid == userId
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'displayName',
+          'callsign',
+          'coins',
+          'unlockedSkins',
+          'equippedSkins',
+          'customization',
+          'totalKills',
+          'totalDeaths',
+          'totalWins',
+          'totalMatches',
+          'bestStreak',
+          'updatedAt'
+        ]);
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /matches/{matchId} {
+        allow get: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(matchId);
+        allow list: if isOwner(userId)
+          && isValidId(userId)
+          && resource.data.uid == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(matchId)
+          && isValidMatchRecord(request.resource.data, userId)
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if false;
+        allow delete: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(matchId);
+      }
+    }
+
+    // =========================================================================
+    // Global Public Leaderboard (Zero PII)
+    // =========================================================================
+
+    match /leaderboard/{userId} {
+      allow get: if isSignedIn()
+        && isValidId(userId)
+        && resource.data.isPublic == true;
+      allow list: if isSignedIn()
+        && resource.data.isPublic == true;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidLeaderboardEntry(request.resource.data, userId)
+        && exists(/databases/$(database)/documents/users/$(userId));
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidLeaderboardEntry(request.resource.data, userId)
+        && resource.data.uid == userId
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'callsign',
+          'emblemId',
+          'accentColor',
+          'isPublic',
+          'totalKills',
+          'totalDeaths',
+          'totalWins',
+          'totalMatches',
+          'bestStreak',
+          'rating',
+          'updatedAt'
+        ])
+        && exists(/databases/$(database)/documents/users/$(userId));
+      allow delete: if isOwner(userId) && isValidId(userId);
+    }
+  }
+}
